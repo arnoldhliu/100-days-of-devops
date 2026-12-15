@@ -1,401 +1,196 @@
 # Day 001 — Linux User Management: Login-Disabled Shell
 
-**Challenge:** KodeKloud 100 Days of DevOps  
-**Difficulty:** Beginner  
-**Topics:** Linux fundamentals, SSH, jump hosts, service accounts, login shells, sudo, user management  
-**Status:** Learning notes and proposed solution documented; execution and lab result not yet verified.
+**Level:** Beginner · **Topics:** Linux, SSH, users, shells, sudo  
+**Status:** Notes and proposed solution documented; lab completion not yet verified.
 
-## Table of contents
+[Home](../README.md) | [Day 002](../Day-002/README.md)
 
-- [Challenge objective](#challenge-objective)
-- [Servers and jump hosts](#1-servers-and-jump-hosts)
-- [Linux terminal fundamentals](#2-linux-terminal-fundamentals)
-- [Secure Shell (SSH)](#3-secure-shell-ssh)
-- [Linux users and service accounts](#4-linux-users-and-service-accounts)
-- [Shells and interactive access](#5-shells-and-interactive-access)
-- [Administrative privileges and sudo](#6-administrative-privileges-and-sudo)
-- [Creating Linux users](#7-creating-linux-users)
-- [Where Linux stores account information](#8-where-linux-stores-account-information)
-- [Solution](#9-solution)
-- [Verification](#10-verification)
-- [Troubleshooting](#11-troubleshooting)
-- [Real-world and data engineering applications](#12-real-world-and-data-engineering-applications)
-- [Knowledge check and takeaways](#13-knowledge-check-and-takeaways)
+## Challenge
 
-## Challenge objective
+Create a user named `ravi` on App Server 3 (`stapp03`) with a login-disabled shell for a backup agent. Start from the jump host and use the existing administrator account listed in the lab's infrastructure details.
 
-A backup agent requires a dedicated Linux user that cannot open a normal interactive login shell. Create the user `ravi` on App Server 3 with a login-disabled shell.
+## 1. Servers, terminals and SSH
 
-| Requirement | Value |
-| --- | --- |
-| Target server | App Server 3 |
-| Hostname | `stapp03` |
-| User to create | `ravi` |
-| Login shell | `nologin` (use the executable path on the target server) |
-| Starting point | `thor@jump-host` |
-| Remote access | SSH using the existing app server account |
-| Privilege elevation | `sudo` |
-
-The task does not specify a password, custom UID, home directory policy or system-account UID range. Do not add unrelated configuration.
-
-## 1. Servers and jump hosts
-
-A server is a computer or software system that provides functionality to other computers or applications. Servers often run continuously and are administered remotely.
-
-| Server type | Responsibility |
-| --- | --- |
-| Application server | Runs application code and business logic |
-| Database server | Stores and serves data |
-| Backup server | Stores copies of important data |
-| Web server | Serves web content or handles HTTP requests |
-| Jump host | Provides a controlled entry point to other machines |
-
-A **jump host**, sometimes called a jump server or bastion host, is an intermediate machine used to access servers on a network. Organizations can use jump hosts to limit direct access to internal systems.
+A **server** provides services to other computers: application servers run business logic, database servers store and serve data, web servers handle HTTP requests, and backup servers store copies of data. A **jump host** (bastion) is a controlled entry point to internal servers.
 
 ```mermaid
-flowchart TD
-    U[Engineer] --> J[Jump host: thor@jump-host]
+flowchart LR
+    U[Engineer] --> J[Jump host]
     J --> A[App Server 1]
     J --> B[App Server 2]
     J -->|SSH| C[App Server 3: stapp03]
-    C --> D[Create ravi account]
 ```
 
-The initial KodeKloud terminal is already connected to the jump host. Creating the user there would not satisfy the challenge: each server generally has its own local account database.
+**SSH (Secure Shell)** provides encrypted remote access, usually over TCP port 22, using passwords or keys. Once connected, commands execute on the remote machine.
 
-## 2. Linux terminal fundamentals
-
-An example terminal prompt is:
-
-```text
-thor@jump-host ~$ 
+```bash
+ssh john@database01    # Example remote login
+exit                   # Return to the originating machine
 ```
 
-| Component | Meaning |
-| --- | --- |
-| `thor` | Currently logged-in user |
-| `@` | Separator |
-| `jump-host` | Current machine's hostname |
-| `~` | Typically represents the current user's home directory |
-| `$` | Typically a regular-user prompt (`#` often indicates root) |
-
-Prompts are customizable, so verify the actual identity and hostname with commands rather than relying solely on the prompt.
+In the prompt `thor@jump-host ~$ `, thor is the username, jump-host the hostname, ~ the home directory and $ typically a non-root prompt (# often indicates root). Prompts are customizable; verify rather than assume.
 
 | Command | Purpose |
 | --- | --- |
-| `whoami` | Print the effective username |
-| `hostname` | Print the system hostname |
-| `pwd` | Print the working directory |
-| `ls` | List directory contents |
-| `clear` | Clear the terminal screen |
-| `exit` | End the current shell or SSH session |
+| `whoami` | Show effective username |
+| `hostname` | Show current machine |
+| `pwd` | Show working directory |
+| `ls` | List files and directories |
+| `clear` | Clear the terminal |
+| `exit` | Leave the current session |
 
-## 3. Secure Shell (SSH)
+Passwords normally do not display characters while typing. Verify SSH host-key fingerprints against trusted information before accepting them; investigate unexpected changes. Never publish credentials.
 
-SSH stands for **Secure Shell**. It provides encrypted remote access to a computer. The SSH client connects to an SSH server, usually on TCP port 22, and authenticates using a supported method such as a password or SSH key.
+## 2. Linux users, shells and permissions
 
-General syntax:
+Linux uses identities to control resource access.
 
-```bash
-ssh username@hostname
-```
+| Account type | Purpose |
+| --- | --- |
+| Root (UID 0) | Superuser with administrative privileges |
+| Regular user | Human account with assigned permissions |
+| Service account | Identity for a program, e.g. postgres, nginx or a backup agent |
 
-Example (not the challenge server):
+Each user has a UID (user ID), GID (primary group ID), home directory and login shell. **Least privilege** means giving each identity only the permissions it needs. A backup process can run under a service identity without a human logging in as that user.
 
-```bash
-ssh john@database01
-```
-
-Here, `john` is an existing account on `database01`. After a successful login, commands execute on the remote machine.
-
-On first connection, SSH may ask whether to trust the server's host key. Verify its fingerprint against trusted infrastructure information when available before accepting it. In a real production environment, never blindly accept an unexpected or changed host key.
-
-When entering a password, the terminal generally displays no characters, not even asterisks. This is expected. Never commit passwords or SSH private keys to GitHub.
-
-Run `exit` to return to the originating machine.
-
-## 4. Linux users and service accounts
-
-Linux is a multi-user operating system. User identities allow the operating system to control which files and resources processes can access.
-
-| User type | Description | Examples |
-| --- | --- | --- |
-| Root | Superuser; normally UID 0 | `root` |
-| Regular user | Account generally intended for a person | `john`, `thor` |
-| Service account | Identity intended for a program or automated task | `nginx`, `postgres`, `backup_agent` |
-
-A user has a username, numerical user ID (UID), primary group ID (GID), home directory field and configured login shell. Linux permissions use these identities to control resource access.
-
-A backup process may need access to specific files and backup destinations, but a human does not necessarily need to log in as the backup account. A service can be launched under that identity by a service manager or an authorized administrator without an interactive login.
-
-**Principle of least privilege:** grant only the access needed for the task. Disabling normal shell login is one measure, not a substitute for restricting file permissions, group memberships or other authentication and service access paths.
-
-## 5. Shells and interactive access
-
-A terminal is an interface used to enter commands and display results. A shell is a program that interprets those commands and launches programs. The operating system manages processes and resources.
+A terminal is the interface for commands; a shell interprets commands and launches programs; the OS manages processes and resources.
 
 ```mermaid
-flowchart TD
-    U[User] --> T[Terminal]
-    T --> S[Shell such as Bash]
-    S --> O[Commands and operating system]
+flowchart LR
+    U[User] --> T[Terminal] --> S[Shell] --> O[Commands and OS]
 ```
 
-| Program | Common path | Purpose |
+| Shell/program | Common path | Function |
 | --- | --- | --- |
-| Bash | `/bin/bash` | General-purpose command shell |
+| Bash | `/bin/bash` | General command shell |
 | sh | `/bin/sh` | Standard shell interface |
-| Zsh | `/bin/zsh` or `/usr/bin/zsh` | General-purpose shell |
-| Fish | `/usr/bin/fish` | Interactive-oriented shell |
+| Zsh / Fish | `/bin/zsh`, `/usr/bin/fish` | Alternative shells |
 | nologin | `/sbin/nologin` or `/usr/sbin/nologin` | Refuses normal shell login |
-| false | `/bin/false` | Exits with a failure status |
+| false | `/bin/false` | Exits unsuccessfully |
 
-Paths and installed programs vary by Linux distribution.
-
-An **interactive shell** accepts commands from a person, displays results, and waits for further input. A **non-interactive shell** in the technical sense can still execute commands or scripts without human interaction, for example `bash script.sh`. In this challenge, the term means a **login-disabled account**, commonly implemented using `nologin`. It normally prints a message such as `This account is currently not available.` and exits unsuccessfully.
-
-The account can still own files and run processes when launched through authorized mechanisms. Setting `nologin` does not automatically disable every possible service or authentication path.
-
-Useful checks:
+An **interactive shell** accepts human input. A technically non-interactive shell can still run scripts, e.g. `bash script.sh`. In this challenge, “non-interactive” means login-disabled: use nologin. The user can still own files and run authorized processes; nologin does not block every possible access path.
 
 ```bash
-echo "$SHELL"       # Usually the configured login shell of the current user
-command -v nologin  # Locate nologin in the current PATH
+echo "$SHELL"       # Configured login shell, not necessarily current shell
+command -v nologin  # Locate executable on PATH
 ```
 
-`$SHELL` does not necessarily identify the currently running shell. `command -v` may find nothing if the administrative binary directory is not on PATH; check `/sbin/nologin` and `/usr/sbin/nologin` in that case.
+**sudo** lets an authorized user execute a command with elevated privileges (normally root). Account creation modifies protected files, so administrative access is required.
 
-## 6. Administrative privileges and sudo
+## 3. Creating and inspecting users
 
-Creating accounts modifies protected system databases. A regular user usually cannot do this directly. The root account has administrative privileges.
-
-`sudo` lets an authorized user run a command with elevated privileges, normally as root. It may require the invoking user's password.
-
-Example:
-
-```bash
-sudo useradd alice
-```
-
-Use `sudo` only where needed and confirm the target machine before making privileged changes. Successful commands may produce no output.
-
-## 7. Creating Linux users
-
-`useradd` creates a user account. The general syntax is:
-
-```bash
-useradd [options] username
-```
-
-| Option | Purpose |
-| --- | --- |
-| `-s` | Set the login shell |
-| `-m` | Create a home directory |
-| `-M` | Do not create a home directory |
-| `-d` | Set a custom home directory path |
-| `-u` | Specify a UID |
-| `-g` | Specify an existing primary group |
-| `-r` | Create a system account (typically using the system UID range) |
-| `-c` | Add descriptive account information |
-
-Example: create an account named `alice` with Bash as its login shell.
+Syntax: `sudo useradd [options] username`.
 
 ```bash
 sudo useradd -s /bin/bash alice
 ```
 
-| Token | Meaning |
+Here useradd creates alice and -s sets her login shell.
+
+| Flag | Purpose |
 | --- | --- |
-| `sudo` | Run with administrative privileges |
-| `useradd` | Create a Linux user |
-| `-s` | Set the login shell |
-| `/bin/bash` | Path of the desired shell |
-| `alice` | New account name |
+| `-s` | Set login shell |
+| `-m` / `-M` | Create / do not create home directory |
+| `-d` | Set home directory path |
+| `-u` / `-g` | Set UID / primary group |
+| `-r` | Create system account |
+| `-c` | Set descriptive comment |
 
-Home directory creation and UID assignment can depend on distribution defaults. A service account is not required to use `-r` unless the task or organizational policy specifies a system account UID range.
+Defaults vary across distributions. A service account does not necessarily require -r. Use `useradd --help` or `man useradd` for documentation (q exits the manual).
 
-Discover options using the built-in documentation:
+### Account databases
 
-```bash
-useradd --help
-man useradd
-```
+- `/etc/passwd`: local user metadata, usually readable by regular users.
+- `/etc/shadow`: password hashes and aging information, restricted to privileged users.
 
-Press `q` to leave the manual pager. The `man` command may not be installed in minimal containers.
-
-## 8. Where Linux stores account information
-
-The local account database is `/etc/passwd`. It stores account metadata, not normally the password hashes themselves. Local password hashes are commonly stored in the restricted `/etc/shadow` file.
-
-```bash
-cat /etc/passwd
-```
-
-Example record:
+Example passwd record:
 
 ```text
 alice:x:1002:1002::/home/alice:/bin/bash
 ```
 
-| Field | Example | Meaning |
-| --- | --- | --- |
-| Username | `alice` | Login name |
-| Password placeholder | `x` | Password data stored separately |
-| UID | `1002` | Numerical user ID |
-| GID | `1002` | Primary group ID |
-| Comment (GECOS) | empty | Account description |
-| Home directory | `/home/alice` | Configured home path, not proof that it exists |
-| Login shell | `/bin/bash` | Program used for normal shell login |
-
-`cat` prints file contents. `grep` searches for matching text. `getent` queries configured system databases, including accounts from sources other than local files when applicable.
+The seven colon-separated fields are username, password placeholder (x), UID, GID, comment, home path and login shell. A home path does not prove the directory exists.
 
 ```bash
-id alice                     # UID, GID and groups
-getent passwd alice          # Account record from configured name services
-grep '^alice:' /etc/passwd    # Local record only; ^ matches start of line
+cat /etc/passwd             # Print local account records
+id alice                    # UID, GID and groups
+getent passwd alice         # Query configured account databases
+grep '^alice:' /etc/passwd  # Find local record; ^ means start of line
 ```
 
-Prefer account-management commands to manually editing protected system databases.
+Prefer account-management commands over editing system account files manually.
 
-## 9. Solution
+## 4. Solution and verification
 
-The following is a proposed implementation based on the lab requirements. The actual app server login name, shell path and command output have not been provided or independently verified.
-
-### Step 1 — Find the existing administrator account
-
-In the KodeKloud lab, open **Details of all Users and Servers**. Locate App Server 3 (`stapp03`) and its existing username and password. The existing SSH login account is not the new `ravi` account.
-
-### Step 2 — Connect to App Server 3
-
-From the jump host, replace `APP_SERVER_USER` with the username shown in the lab:
+**Step 1 — Connect.** Replace APP_SERVER_USER with the existing account in the KodeKloud infrastructure details.
 
 ```bash
 ssh APP_SERVER_USER@stapp03
-```
-
-Authenticate using the credentials supplied by the lab. Confirm the remote machine:
-
-```bash
-whoami
 hostname
+whoami
 ```
 
-The short hostname should be `stapp03` (a fully qualified hostname may also appear). If the target is incorrect, do not create the user.
-
-### Step 3 — Inspect the login-disabled shell and account
+**Step 2 — Inspect.** Confirm the target hostname, that ravi does not already exist, and the actual nologin path.
 
 ```bash
-command -v nologin
 getent passwd ravi
-```
-
-If the account query returns an entry, inspect it before changing anything. If `nologin` is not found on PATH, check the common locations:
-
-```bash
+command -v nologin
+# If not found on PATH, inspect common locations:
 ls -l /sbin/nologin /usr/sbin/nologin
 ```
 
-### Step 4 — Create the account
-
-If the executable is `/sbin/nologin` and the account does not exist:
+**Step 3 — Create.** Use the available executable path; run only one creation command.
 
 ```bash
 sudo useradd -s /sbin/nologin ravi
+# Alternatively, if the available path differs:
+# sudo useradd -s /usr/sbin/nologin ravi
 ```
 
-If the target system instead provides `/usr/sbin/nologin`, use that path:
+No password, custom UID, group or home directory policy is requested.
+
+**Step 4 — Verify.**
 
 ```bash
-sudo useradd -s /usr/sbin/nologin ravi
-```
-
-Run **only one** of these creation commands, using the available path on the target machine.
-
-The `-s` option sets the login shell to a program that refuses normal interactive login. No password needs to be assigned for the stated task.
-
-## 10. Verification
-
-Check both the identity and its configured login shell on `stapp03`:
-
-```bash
-hostname
 id ravi
 getent passwd ravi
 ```
 
-An illustrative account entry (not captured lab output) is:
+Illustrative output (IDs and path may vary):
 
 ```text
 ravi:x:1002:1002::/home/ravi:/sbin/nologin
 ```
 
-The UID, GID, home field and exact `nologin` path may differ. The important checks are that `ravi` exists on the correct server and the final field contains the available `nologin` path.
+Check the username and final field on stapp03. Optionally, an authorized administrator can try `sudo su - ravi` to confirm that the default login shell refuses access. This does not test every possible access path. Submit the lab for validation.
 
-To inspect the local account record specifically:
+## 5. Troubleshooting
 
-```bash
-grep '^ravi:' /etc/passwd
-```
-
-Optionally, an administrator authorized to switch identities can test the default login shell locally:
-
-```bash
-sudo su - ravi
-```
-
-Expected behavior: normal shell login is refused, often with `This account is currently not available.` A missing home directory warning may also appear depending on account defaults. This test is not necessary if the account record already confirms the required configuration, and it does not prove that all forms of remote access are disabled.
-
-Finally, submit the task in KodeKloud to confirm its own validation. The actual lab result has not yet been supplied.
-
-## 11. Troubleshooting
-
-| Symptom | Possible reason | Action |
-| --- | --- | --- |
-| SSH reports permission denied | Wrong username, password or access policy | Check the existing App Server 3 credentials in the lab |
-| SSH cannot resolve hostname | Typo or wrong network context | Confirm `stapp03` and that you are on the jump host |
-| `useradd` reports permission denied | Missing administrative privileges | Use authorized `sudo` access |
-| `useradd` says user already exists | The account was already created | Inspect `getent passwd ravi`; do not recreate or delete it blindly |
-| Login shell is `/bin/bash` | `-s` was omitted or set incorrectly | Inspect the record and correct the shell if authorized |
-| `nologin` is not found | Different path or missing executable | Check common locations and executable availability |
-| Lab validation fails | Wrong server, username or shell | Verify each requirement before retrying |
-
-If the user already exists with the wrong shell and the lab authorizes updating it, use `usermod` with the correct path. Example:
-
-```bash
-sudo usermod -s /sbin/nologin ravi
-getent passwd ravi
-```
-
-`usermod` changes an existing account; `useradd` creates a new one. Avoid modifying pre-existing accounts in production without checking ownership and change authorization.
-
-## 12. Real-world and data engineering applications
-
-Dedicated service identities help isolate workloads. Examples include:
-
-| Service | Potential use of a dedicated identity |
+| Problem | What to check |
 | --- | --- |
-| PostgreSQL | Own database files and run the database process |
-| Kafka | Run broker processes and access their logs and data |
-| Airflow or Dagster | Run orchestration services and access relevant configuration |
-| Backup agent | Read approved data and write to a backup location |
+| Wrong server | Verify hostname before making changes |
+| SSH fails | Verify lab credentials, hostname and network |
+| Permission denied | Use authorized sudo access |
+| User exists | Inspect the account; do not blindly delete it |
+| Wrong shell | If authorized, use `sudo usermod -s /sbin/nologin ravi` with the correct path |
+| nologin not found | Check both common paths and executable availability |
 
-In cloud or container environments, similar principles apply to workload identities, container users and IAM service accounts, although these mechanisms are not identical to local Linux accounts.
+## 6. Real-world use and takeaways
 
-A Linux service manager such as systemd can start a service under a specified user without an interactive login. In a real deployment, configure resource permissions and secrets separately rather than assuming a login-disabled shell provides complete isolation.
+PostgreSQL, Kafka, Airflow, Dagster and backup agents can use dedicated identities to access only approved files, logs and services. A service manager such as systemd can launch a process under an assigned identity without interactive login. Cloud workload identities and container users follow related least-privilege principles.
 
-## 13. Knowledge check and takeaways
+<details>
+<summary>Quick knowledge check</summary>
 
-| Question | Answer |
-| --- | --- |
-| Where does the lab terminal start? | Jump host |
-| What protocol supports encrypted remote shell access? | SSH |
-| Why disable shell login for a service account? | Reduce unnecessary interactive access |
-| Which `useradd` option sets a login shell? | `-s` |
-| Why use `sudo` to create an account? | Account management requires elevated privileges |
-| Where are local user account records stored? | `/etc/passwd` |
+- Where does the lab start? Jump host.
+- How do you connect securely? SSH.
+- Which option configures a login shell? useradd -s.
+- Why use sudo? Administrative privileges are required.
+- Where is the local account record? /etc/passwd.
+- Does nologin prevent a service from running? Not when launched by an authorized mechanism.
 
-The main lesson is that DevOps is not just executing commands: it is understanding the target system, controlling access, applying the smallest necessary change, and verifying its result.
+</details>
 
-### Further learning
+**Remember:** verify the target, make the smallest necessary change, and verify the result.
 
-On a Linux system, consult `man ssh`, `man sudo`, `man useradd`, `man usermod`, `man passwd`, `man getent`, `man id` and `man nologin` for the distribution-specific behavior of these commands and files.
+Reference: `man ssh`, `man sudo`, `man useradd`, `man usermod`, `man 5 passwd`, `man getent`, `man id`, `man nologin`.
